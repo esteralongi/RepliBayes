@@ -1,6 +1,9 @@
 ---
-title: "The Quantification of Replicability with RepliBayes: an illustrative example"
-output: rmarkdown::html_vignette
+title: "RepliBayes"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
 vignette: >
   %\VignetteIndexEntry{RepliBayes_tutorial}
   %\VignetteEngine{knitr::rmarkdown}
@@ -16,68 +19,58 @@ knitr::opts_chunk$set(
 options(mc.cores = 1)
 ```
 
-> **Note.** Building this vignette fits several Stan models and takes a few
-> minutes (and needs a C++ compiler; see below). To read it quickly without
-> rebuilding, open the pre-built HTML.
+`RepliBayes` provides an implementation of the replicability framework of Alongi, Altoè & Parmigiani, 
+The Quantification of Replicability, where we proposed to answer different replicability questions 
+through **posterior probabilities** of study-specific effects, defined relative to a practical-relevance 
+threshold `eps` on the *scale of the effect itself*, from one Bayesian hierarchical model.
 
-# What this package does
+# The model
 
-`RepliBayes` implements the Bayesian framework of Alongi, Altoè and Parmigiani,
-*The Quantification of Replicability*. Suppose the same effect has been studied
-in several studies. Instead of the yes/no question "did it reach statistical
-significance again?", the framework asks a graded question:
-
-> **How probable is it that the studies agree the effect is real and practically
-> relevant?**
-
-It answers with **posterior probabilities**, defined relative to a
-practical-relevance threshold `eps` on the *scale of the effect itself*, 
-from one Bayesian hierarchical model:
+Consider $S$ studies, $s=1,\dots,S$, with individuals $i=1,\dots,n_s$. For a
+continuous outcome $Y_{si}$ and predictor $X_{si}$, we model
 
 $$
-y_{si}\sim \mathcal N(\alpha_s + \beta_s\,x_{si},\ \sigma_s^2),\qquad
-\beta_s\sim t_3(\beta,\tau_\beta),\quad
-\alpha_s\sim t_3^{+}(\alpha,\tau_\alpha),\quad
-\sigma_s\sim t_3^{+}(\sigma,\tau_\sigma),
+Y_{si} \mid \alpha_s, \beta_s, \sigma_s \sim \mathcal{N}(\alpha_s + \beta_s X_{si},\ \sigma_s^2).
 $$
 
-for studies $s = 1,\dots,S$. $\beta_s$ is the effect in study $s$, $\beta$ the
-shared **generative** effect, and $\tau_\beta$ how much the studies differ. A
-study effect is *positive* if $\beta_s>\varepsilon$, *negative* if
-$\beta_s<-\varepsilon$, *null* if $|\beta_s|\le\varepsilon$; "replication at
-consensus level $k$" means at least $k$ of the $S$ studies fall in the same
-category.
+The study-specific parameters are drawn from super-population-level distributions:
 
-This tutorial reproduces the whole analysis on a small **synthetic** dataset
-shipped with the package. It assumes no prior knowledge of R.
+$$
+\begin{aligned}
+\beta_s  \mid \beta, \tau_\beta    &\sim \text{Student-}t(\nu, \beta, \tau_\beta),\\
+\alpha_s \mid \alpha, \tau_\alpha   &\sim \text{Student-}t_{[0,\infty)}(\nu, \alpha, \tau_\alpha),\\
+\sigma_s \mid \sigma, \tau_\sigma   &\sim \text{Student-}t_{[0,\infty)}(\nu, \sigma, \tau_\sigma).
+\end{aligned}
+$$
+We call $\text{Student-}t(\nu,\beta,\tau_\beta)$ the *generative distribution* of the effects and its location $\beta$ the *generative effect*, the shared effect from whose distribution the study-specific $\beta_s$ are drawn. The locations $\beta,\alpha,\sigma$ and the scales $\tau_\beta,\tau_\alpha,\tau_\sigma$ are themselves random.
 
-# Installing everything from scratch
+```{r model-dag, echo = FALSE, out.width = "60%", fig.align = "center", fig.cap = "Directed acyclic graph of the hierarchical model."}
+f <- "figures/model_dag.png"
+if (file.exists(f)) knitr::include_graphics(f)
+```
 
-You do this once.
+# Installation
 
-**1. Install R** from [cran.r-project.org](https://cran.r-project.org) (and,
-optionally, [RStudio](https://posit.co/download/rstudio-desktop/)).
-
-**2. Install a C++ compiler** (needed by Stan, which `RepliBayes` uses):
+**1. Install a C++ compiler** (needed by Stan, which `RepliBayes` uses):
 Windows → [Rtools](https://cran.r-project.org/bin/windows/Rtools/);
 macOS → run `xcode-select --install` in Terminal; Linux → system `g++`.
 
-**3. Install `rstan` and the packages used for the plots:**
+**2. Install `rstan` and the packages used for the plots, if you don't have them:**
 
 ```{r install, eval = FALSE}
-install.packages(c("rstan", "ggplot2", "patchwork", "knitr", "remotes"))
+if (!require("rstan"))     install.packages("rstan")
+if (!require("ggplot2"))   install.packages("ggplot2")
+if (!require("patchwork")) install.packages("patchwork")
+if (!require("knitr"))     install.packages("knitr")
+if (!require("remotes"))   install.packages("remotes")
 ```
 
-**4. Install `RepliBayes`:**
+**3. Install `RepliBayes`:**
 
-```{r install-pkg, eval = FALSE}
-remotes::install_github("esteralongi/RepliBayes", build_vignettes = TRUE)
+```{r install-pkg}
+# install.packages("remotes")
+remotes::install_github("esteralongi/RepliBayes", build_vignettes = FALSE)
 ```
-
-Everything below is runnable R code; the `#>` lines are what R prints back, and
-the numerical results are shown as tables.
-
-# Load the package and the data
 
 ```{r load}
 library(rstan)
@@ -86,14 +79,13 @@ library(patchwork)
 library(RepliBayes)
 set.seed(42)
 
-## small helper: render a data frame / matrix as a table
 show_tbl <- function(x, digits = 3, caption = NULL)
   knitr::kable(x, digits = digits, caption = caption)
-
-## a consistent colour palette used throughout
-study_cols <- c("Study 1" = "#0072B2", "Study 2" = "#009E73", "Study 3" = "#E69F00")
-gen_col <- "#2C3E50"; prior_col <- "grey50"; obs_col <- "#0072B2"; pred_col <- "#A51C30"
 ```
+
+# The data
+
+This tutorial reproduces the analysis on a **synthetic** dataset (`synthetic_data`), since the GTEx data used in the paper are controlled-access.
 
 ```{r data}
 data(synthetic_data)         # columns: study, x, y
@@ -106,9 +98,34 @@ show_tbl(as.data.frame(table(synthetic_data$study),
 
 # The priors
 
-`default_priors()` returns the illustrative hyperparameters used in the paper
-(`beta` = effect, `alpha` = intercept, `sig` = residual scale, and the three
-`tau_*` heterogeneities). Copy the list and edit any field to use your own.
+The prior distributions are:
+
+$$
+\beta \sim \text{Student-}t(\nu, \mu_\beta, \eta_\beta),\qquad
+\alpha \sim \text{Student-}t_{[0,\infty)}(\nu, \mu_\alpha, \eta_\alpha),\qquad
+\sigma \sim \text{Student-}t_{[0,\infty)}(\nu, \mu_\sigma, \eta_\sigma),
+$$
+$$
+\tau_\beta \sim \text{Student-}t_{[0,\infty)}(\nu, \mu_{\tau_\beta}, \eta_{\tau_\beta}),\qquad
+\tau_\alpha \sim \text{Student-}t_{[0,\infty)}(\nu, \mu_{\tau_\alpha}, \eta_{\tau_\alpha}),\qquad
+\tau_\sigma \sim \text{Student-}t_{[0,\infty)}(\nu, \mu_{\tau_\sigma}, \eta_{\tau_\sigma}),
+$$
+
+with the illustrative hyperparameter values returned by `default_priors()`:
+
+| parameter | prior | location | scale |
+|---|:---:|:---:|:---:|
+| $\beta$ — generative effect | $\text{Student-}t$ | $0.05$ | $0.60$ |
+| $\alpha$ — intercept | $\text{Student-}t_{[0,\infty)}$ | $8.5$ | $3.0$ |
+| $\sigma$ — residual scale | $\text{Student-}t_{[0,\infty)}$ | $4.5$ | $2.0$ |
+| $\tau_\beta$ — effect heterogeneity | $\text{Student-}t_{[0,\infty)}$ | $-1.00$ | $0.30$ |
+| $\tau_\alpha$ — intercept heterogeneity | $\text{Student-}t_{[0,\infty)}$ | $-1.30$ | $0.40$ |
+| $\tau_\sigma$ — residual-scale heterogeneity | $\text{Student-}t_{[0,\infty)}$ | $-1.00$ | $0.28$ |
+
+Copy the list and edit any field to change the hyperparameters values. To
+change the prior distributions (and not just their hyperparameters), edit the Stan model
+files (`model_hierarchical.stan` for the hierarchical model and `model_independence.stan` 
+for the independence-limit).
 
 ```{r priors}
 priors <- default_priors()
@@ -117,9 +134,6 @@ show_tbl(data.frame(hyperparameter = names(unlist(priors)),
                     value = unlist(priors), row.names = NULL),
          caption = "Elicited prior hyperparameters")
 ```
-
-What these priors imply (simulated draws; `rtrunc_t_pos()` draws from a positive
-Student-$t$):
 
 ```{r prior-plot, fig.width = 7, fig.height = 4.5}
 N <- 40000
@@ -142,111 +156,37 @@ ggplot(pri[keep,], aes(value)) +
   labs(x = "", y = "prior density") + theme_minimal(base_size = 11)
 ```
 
-# The whole analysis in one call
-
-`fit_replicability()` fits the hierarchical model and the independence-limit
-model, then computes every replication probability with its Monte Carlo standard
-error (MCSE). Arguments here reproduce the paper's setting (`consensus_level = 2`, `min_corroborating = 1`,
-`S = 3` read from the data; `eps` defaults to 10% of the baseline mean outcome).
-`chains`/`iter` are reduced so the tutorial builds quickly — use the defaults
-(`chains = 4, iter = 3000`) for real work.
-
-```{r fit, results = "hide"}
-res <- fit_replicability(
-  synthetic_data, priors = priors, consensus_level = 2, min_corroborating = 1,
-  chains = 2, iter = 3000, verbose = FALSE
-)
-```
-
-```{r fit-print}
-res                          # compact overview (studies, eps, a few metrics)
-```
-
-# Posterior diagnostics: looking at the chains
-
-`res$fit_hierarchical` is a full `stanfit` object, so you can inspect the MCMC
-chains directly. Sampling is healthy when there are no divergences, split-$\widehat
-R$ is close to 1, and the effective sample sizes are adequate.
-
-```{r diag-hier, fig.width = 6.5, fig.height = 4}
-pars <- c("mu_beta", "tau_beta", "tau_alpha", "tau_sig", "mu_alpha", "mu_sig")
-rstan::check_hmc_diagnostics(res$fit_hierarchical)
-show_tbl(rstan::summary(res$fit_hierarchical, pars = pars)$summary[, c("Rhat", "n_eff")],
-         caption = "Hierarchical model: split-Rhat and effective sample size")
-rstan::traceplot(res$fit_hierarchical, pars = pars)
-```
-
-The trace plot draws one coloured line per chain; well-mixed chains overlap like
-a "fuzzy caterpillar". To get the raw draws with the **chains kept separate**, use
-`permuted = FALSE` (plain `rstan::extract()` merges them):
-
-```{r chains-array}
-arr <- rstan::extract(res$fit_hierarchical, pars = "mu_beta", permuted = FALSE)
-dim(arr)                 # iterations x chains x parameters
-show_tbl(arr[1:3, , "mu_beta"], caption = "First 3 iterations of each chain (mu_beta)")
-```
-
-The independence-limit fit is checked the same way (it has no `tau_*`
-parameters):
-
-```{r diag-indep}
-rstan::check_hmc_diagnostics(res$fit_independence)
-show_tbl(rstan::summary(res$fit_independence,
-                        pars = c("mu_beta", "mu_alpha", "mu_sig"))$summary[, c("Rhat", "n_eff")],
-         caption = "Independence-limit model: split-Rhat and effective sample size")
-```
-
-# Reading the metrics
-
-Each row is a metric; `estimate` is the posterior probability and `mcse` its Monte Carlo
-error (`n_event`, `n_draws`, `ess` are the count, sample size and effective sample size behind
-each probability).
-
-```{r metrics}
-show_tbl(res$metrics_hierarchical,
-         caption = "Hierarchical model: replication probabilities with MCSE")
-show_tbl(res$metrics_independence,
-         caption = "Independence limit: replication probabilities with MCSE")
-```
-
-Names (with `S = 3`, `consensus_level = 2`): `P_overall_2` = at least 2 studies agree;
-`P_pos_2`/`P_neg_2`/`P_null_2` = at least 2 positive/negative/null;
-`P_cond_O1_m1` = given study 1 detects, it agrees with $\ge 1$ other study;
-`P_beta` = $P(|\beta|>\varepsilon)$; `P_gen_*` add consistency with the sign of
-the generative effect; `P_c_*` are conditional on that sign.
-
 ```{r posterior-draws, include = FALSE}
-## posterior draws (used by the plots below)
-post_h <- rstan::extract(res$fit_hierarchical)   # $beta [iter x S], $mu_beta, ...
-post_i <- rstan::extract(res$fit_independence)   # $beta [iter x S]
+res <- fit_replicability(
+  synthetic_data, priors = priors, consensus_level = 2, min_corroborating = 1, verbose = FALSE)
+post_h <- rstan::extract(res$fit_hierarchical)
+post_i <- rstan::extract(res$fit_independence)
 S <- res$S
 study_labels <- paste("Study", res$studies)
 eps <- res$eps
-```
 
-# Posterior of the effects
+## colour palette used by the plots below
+study_cols <- c("Study 1" = "#0072B2", "Study 2" = "#009E73", "Study 3" = "#E69F00")
+gen_col <- "#2C3E50"; prior_col <- "grey50"; obs_col <- "#0072B2"; pred_col <- "#A51C30"
+```
 
 ## Independence limit
 
-Posterior densities of the three study effects with the (near-flat) prior
-overlaid; dotted lines mark $\pm\varepsilon$.
+Posterior densities of the three study-specific effects in the independence limit; dotted lines mark $\pm\varepsilon$.
 
 ```{r desc-indep, fig.width = 6, fig.height = 3.6}
 lev <- c(study_labels, "Prior"); pal <- c(study_cols, "Prior" = prior_col)
-xr  <- c(-2.5, 3)
+xr  <- c(-4, 4)
 tau_fix  <- qt_trunc_scaled_vec(0.999, nu, priors$mu_tau_beta, priors$scale_tau_beta)
 beta_i0  <- priors$mu_beta + priors$scale_beta * rt(40000, nu)
-prior_i  <- beta_i0 + tau_fix * rt(40000, nu)                    # independence-limit prior
+prior_i  <- beta_i0 + tau_fix * rt(40000, nu)
 
 df_post  <- data.frame(a = as.vector(post_i$beta),
                        study = factor(rep(study_labels, each = nrow(post_i$beta)), levels = lev))
-df_prior <- data.frame(a = prior_i, study = factor("Prior", levels = lev))
 clip <- function(d) subset(d, a >= xr[1] & a <= xr[2])
 ggplot() +
-  geom_density(data = clip(df_post),  aes(a, color = study, fill = study),
+  geom_density(data = clip(df_post),  aes(a, color = study),
                alpha = .4, linewidth = .5) +
-  geom_density(data = clip(df_prior), aes(a, color = study),
-               linewidth = .6, linetype = "dashed") +
   scale_color_manual(values = pal) + scale_fill_manual(values = pal, guide = "none") +
   geom_vline(xintercept = c(-eps, eps), linetype = "dotted") +
   coord_cartesian(xlim = xr) +
@@ -269,13 +209,12 @@ ggplot(dfv, aes(study, a, fill = study, color = study)) +
 
 ## Hierarchical model
 
-The three study effects, the generative effect $\beta$, and the (correlated)
-prior:
+The three study-specific effects, the generative effect $\beta$, and the prior.
 
 ```{r desc-hier, fig.width = 6, fig.height = 3.6}
 lev_h <- c(study_labels, "Generative", "Prior")
 pal_h <- c(study_cols, "Generative" = gen_col, "Prior" = prior_col)
-xr_h  <- c(-1.5, 2)
+xr_h  <- c(-3, 3)
 tau_b   <- rtrunc_t_pos(40000, nu, priors$mu_tau_beta, priors$scale_tau_beta)
 beta_h0 <- priors$mu_beta + priors$scale_beta * rt(40000, nu)
 prior_h <- beta_h0 + tau_b * rt(40000, nu)                       # hierarchical prior
@@ -287,8 +226,8 @@ df_mu <- data.frame(a = post_h$mu_beta, study = factor("Generative", levels = le
 df_pr <- data.frame(a = prior_h,        study = factor("Prior", levels = lev_h))
 clh <- function(d) subset(d, a >= xr_h[1] & a <= xr_h[2])
 ggplot() +
-  geom_density(data = clh(df_ph), aes(a, color = study, fill = study), alpha = .4, linewidth = .5) +
-  geom_density(data = clh(df_mu), aes(a, color = study, fill = study), alpha = .5, linewidth = .8) +
+  geom_density(data = clh(df_ph), aes(a, color = study), alpha = .4, linewidth = .5) +
+  geom_density(data = clh(df_mu), aes(a, color = study), alpha = .5, linewidth = .8) +
   geom_density(data = clh(df_pr), aes(a, color = study), linewidth = .6, linetype = "dashed") +
   scale_color_manual(values = pal_h, breaks = lev_h) +
   scale_fill_manual(values = pal_h, breaks = lev_h, guide = "none") +
@@ -298,25 +237,122 @@ ggplot() +
   theme_minimal(base_size = 12) + theme(legend.position = "top")
 ```
 
-The generative effect $\beta$, prior vs posterior:
+# The Replicability Metrics
 
-```{r desc-mu, fig.width = 5, fig.height = 3}
-xrm <- as.numeric(quantile(c(mu_prior, post_h$mu_beta), c(.005, .995)))
-dfm <- data.frame(value = c(mu_prior, post_h$mu_beta),
-                  type = factor(rep(c("Prior","Posterior"),
-                                    c(length(mu_prior), length(post_h$mu_beta))),
-                                levels = c("Prior","Posterior")))
-ggplot(subset(dfm, value >= xrm[1] & value <= xrm[2]), aes(value, color = type, fill = type)) +
-  geom_density(alpha = .4, linewidth = .3) +
-  geom_vline(xintercept = c(-eps, eps), linetype = "dotted") +
-  scale_color_manual(values = c(Prior = "gray70", Posterior = "gray20")) +
-  scale_fill_manual(values  = c(Prior = "gray70", Posterior = "gray20")) +
-  coord_cartesian(xlim = xrm) +
-  labs(x = "generative effect", y = "density", color = NULL, fill = NULL) +
-  theme_minimal(base_size = 11) + theme(legend.position = "top")
+All metrics are posterior probabilities, each estimated as the Monte Carlo average of a
+$0/1$ indicator over the posterior draws. Relative to the practical-relevance threshold
+$\varepsilon$, a study-specific effect $\beta_s$ is **positive** if $\beta_s > \varepsilon$,
+**negative** if $\beta_s < -\varepsilon$, and **null** if $|\beta_s| \le \varepsilon$. Writing
+$$
+N^{+}=\sum_{s=1}^{S}\mathbf 1\{\beta_s>\varepsilon\},\qquad
+N^{-}=\sum_{s=1}^{S}\mathbf 1\{\beta_s<-\varepsilon\},\qquad
+N^{0}=\sum_{s=1}^{S}\mathbf 1\{|\beta_s|\le\varepsilon\},
+$$
+for the counts of positive, negative and null studies, the **agreement** (study-level)
+metrics at consensus level $k$ are
+$$
+\begin{aligned}
+P_{\text{overall},k} &= \Pr\!\big(N^{0}\ge k \ \text{or}\ N^{+}\ge k \ \text{or}\ N^{-}\ge k\big), &
+P_{\text{non-null},k} &= \Pr\!\big(N^{+}\ge k \ \text{or}\ N^{-}\ge k\big),\\
+P_{\text{pos},k} &= \Pr\!\big(N^{+}\ge k\big), &
+P_{\text{neg},k} &= \Pr\!\big(N^{-}\ge k\big), \qquad
+P_{\text{null},k} = \Pr\!\big(N^{0}\ge k\big).
+\end{aligned}
+$$
+The **conditional** metric for a reference study $i$ asks whether a discovery in study $i$ is
+corroborated by at least $m$ of the other studies in the same direction:
+$$
+P_{\text{cond},i}=\Pr\!\big(\text{study } i \text{ non-null and} \ge m \text{ others agree in sign}\ \big|\ \text{study } i \text{ non-null}\big).
+$$
+The **generative-consistency** metrics (available only from the hierarchical model) compare the
+study effects with the generative effect $\beta$. In particular
+$$
+P_{\beta}=\Pr\!\big(|\beta|>\varepsilon\big),\qquad
+P_{\text{gen-pos},k}=\Pr\!\big(N^{+}\ge k \ \text{and}\ \beta>\varepsilon\big),\qquad
+P_{c,\text{pos},k}=\Pr\!\big(N^{+}\ge k \ \big|\ \beta>\varepsilon\big),
+$$
+with the analogous negative and null versions.
+
+The two-dimensional figures illustrate the regions defining the agreement and
+conditional probabilities; the three-dimensional figure illustrates the
+generative-consistency region.
+
+```{r metrics-geom-2d-1, echo = FALSE, out.width = "48%", fig.align = "center", fig.cap = "Geometry of the agreement metrics (two studies)."}
+f <- "figures/metric_geometry_2d_1.png"
+if (file.exists(f)) knitr::include_graphics(f)
 ```
 
-# Metric names and labels
+```{r metrics-geom-2d-2, echo = FALSE, out.width = "48%", fig.align = "center", fig.cap = "Geometry of the conditional metric (two studies)."}
+f <- "figures/metric_geometry_2d_2.png"
+if (file.exists(f)) knitr::include_graphics(f)
+```
+
+```{r metrics-geom-3d, echo = FALSE, out.width = "60%", fig.align = "center", fig.cap = "Generative-consistency region (two studies)."}
+f <- "figures/metric_geometry_3d.png"
+if (file.exists(f)) knitr::include_graphics(f)
+```
+
+`fit_replicability()` fits the hierarchical model and the independence-limit
+model, then computes every replication probability with its Monte Carlo standard
+error (MCSE). Arguments reproduce the paper's setting (`consensus_level = 2`, `min_corroborating = 1`,
+`S = 3` read from the data; `eps` defaults to 10% of the baseline mean outcome).
+
+```{r eps}
+eps0      <- 0.10 * mean(synthetic_data$y[synthetic_data$x == 0])  # threshold of Practical Relevance
+```
+
+```{r fit, results = "hide", eval = FALSE}
+res <- fit_replicability(
+  synthetic_data, priors = priors, consensus_level = 2, min_corroborating = 1, verbose = FALSE
+)
+```
+
+```{r fit-print}
+res
+```
+
+# Posterior diagnostics
+
+```{r diag-hier, fig.width = 6.5, fig.height = 4}
+pars <- c("mu_beta", "tau_beta", "tau_alpha", "tau_sig", "mu_alpha", "mu_sig")
+rstan::check_hmc_diagnostics(res$fit_hierarchical)
+show_tbl(rstan::summary(res$fit_hierarchical, pars = pars)$summary[, c("Rhat", "n_eff")],
+         caption = "Hierarchical model: split-Rhat and effective sample size")
+rstan::traceplot(res$fit_hierarchical, pars = pars)
+```
+
+```{r chains-array}
+rstan::check_hmc_diagnostics(res$fit_hierarchical)
+show_tbl(rstan::summary(res$fit_hierarchical,
+                        pars = c("mu_beta", "mu_alpha", "mu_sig"))$summary[, c("Rhat", "n_eff")],
+         caption = "Hierarchical model: split-Rhat and effective sample size")
+```
+
+```{r diag-indep}
+rstan::check_hmc_diagnostics(res$fit_independence)
+show_tbl(rstan::summary(res$fit_independence,
+                        pars = c("mu_beta", "mu_alpha", "mu_sig"))$summary[, c("Rhat", "n_eff")],
+         caption = "Independence-limit model: split-Rhat and effective sample size")
+```
+
+Each row of the tables below is a metric. The columns are: `estimate`, the posterior
+probability $\hat p$; `n_event`, the number of draws in which the event occurs; 
+`n_draws`, the number of draws used (for a conditional
+metric, the number satisfying the conditioning event); `ess`, the effective sample size
+(for unconditional metrics the effective sample size of the $0/1$ series; for conditional
+metrics the number of conditioning draws); and `mcse`, the Monte Carlo standard error
+$\mathrm{MCSE}(\hat p)=\sqrt{\hat p\,(1-\hat p)/\texttt{ess}}$.
+
+```{r metrics}
+show_tbl(res$metrics_hierarchical,
+         caption = "Hierarchical model: replication probabilities with MCSE")
+show_tbl(res$metrics_independence,
+         caption = "Independence limit: replication probabilities with MCSE")
+```
+
+A triangle marks the prior value of each metric and a dot the posterior. We
+read the prior value of each metric from `prior_replicability()`, which evaluates 
+the same metrics on i.i.d. draws from the prior.
 
 ```{r metric-labels}
 metrics_k2 <- c("P_overall_2","P_non_null_2","P_pos_2","P_null_2","P_neg_2",
@@ -334,18 +370,24 @@ lab <- c(
   P_c_pos_2="P['c,pos,2']", P_c_null_2="P['c,null,2']", P_c_neg_2="P['c,neg,2']")
 ```
 
-# From prior to posterior
-
-A triangle marks the prior value of each metric and a dot the posterior; the
-triangle points up if the data raise the probability, down if they lower it. We
-recompute the metrics on prior draws with `compute_replication_probs_*()`.
+```{r prior-metrics}
+prior_ref <- prior_replicability(priors = priors, eps = eps0, S = 3,
+                                 consensus_level = 2, min_corroborating = 1)
+show_tbl(prior_ref$metrics_hierarchical,
+         caption = "Replication metrics under the prior alone (hierarchical)")
+show_tbl(prior_ref$metrics_independence,
+         caption = "Replication metrics under the prior alone (independence limit)")
+show_tbl(prior_ref$metrics_retrospective,
+         caption = "Replication metrics under the prior alone (retrospective)")
+show_tbl(prior_ref$metrics_prospective,
+         caption = "Replication metrics under the prior alone (prospective)")
+```
 
 ```{r prior-post-setup}
-prior_indep <- compute_replication_probs_indep(list(prior_i, prior_i, prior_i),
-                                               eps = eps, consensus_level = 2)
-prior_hier  <- compute_replication_probs_hier(
-  list(beta_h0 + tau_b*rt(40000,nu), beta_h0 + tau_b*rt(40000,nu), beta_h0 + tau_b*rt(40000,nu)),
-  generative_beta = mu_prior, eps = eps, consensus_level = 2)
+prior_indep <- stats::setNames(prior_ref$metrics_independence$estimate,
+                               prior_ref$metrics_independence$metric)
+prior_hier  <- stats::setNames(prior_ref$metrics_hierarchical$estimate,
+                               prior_ref$metrics_hierarchical$metric)
 
 tri_plot <- function(prior_named, post_tbl, metrics, title) {
   post_p <- stats::setNames(post_tbl$estimate, post_tbl$metric)
@@ -380,32 +422,82 @@ tri_plot(prior_indep, res$metrics_independence, metrics_base, "Independence limi
 tri_plot(prior_hier, res$metrics_hierarchical, metrics_k2, "Hierarchical model")
 ```
 
-# Independence vs hierarchical
+# Predictive replicability
 
-```{r indep-hier, fig.width = 8, fig.height = 4}
-shared <- intersect(res$metrics_independence$metric, res$metrics_hierarchical$metric)
-dih <- rbind(
-  data.frame(res$metrics_independence[res$metrics_independence$metric %in% shared,
-                                      c("metric","estimate")], model = "Independent"),
-  data.frame(res$metrics_hierarchical[res$metrics_hierarchical$metric %in% shared,
-                                      c("metric","estimate")], model = "Hierarchical"))
-dih$metric <- factor(dih$metric, levels = metrics_k2)
-dih$model  <- factor(dih$model, levels = c("Independent","Hierarchical"))
-ggplot(dih, aes(metric, estimate, fill = model)) +
-  geom_col(position = position_dodge2(preserve = "single"), width = .7,
-           colour = "black", linewidth = .3) +
-  scale_fill_manual(values = c(Independent = "#7F8C8D", Hierarchical = "#A51C30")) +
-  scale_x_discrete(labels = function(x) parse(text = lab[x])) +
-  ylim(0, 1) + labs(x = "", y = "posterior probability", fill = NULL) +
-  theme_minimal(base_size = 11) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "top")
+Predictive replicability asks about the effect $\beta_{\text{new}}$ of a *study not yet
+observed*, drawn from the generative distribution given a body of evidence $\mathcal D$. Its predictive distribution, obtained by integrating the generative distribution
+against the posterior of $(\beta, \tau_\beta)$, can be used in two ways.
+
+In the *retrospective* case, we leave out one of the observed studies. Fixing the left-out study $\ell \in \{1,\dots,S\}$, we predict its effect from the rest, $\mathcal{D}_{-\ell}$,
+$$
+p(\beta_\ell^{\mathrm{pred}} \mid \mathcal{D}_{-\ell})
+  = \iint \text{Student-}t(3,\beta,\tau_\beta)\,
+    p(\beta, \tau_\beta \mid \mathcal{D}_{-\ell})\, d\beta\, d\tau_\beta .
+$$
+In the *prospective* case, we instead use all $S$ studies, $\mathcal{D}$, to predict the effect of a future study,
+$$
+p(\beta_{\text{new}} \mid \mathcal{D})
+  = \iint \text{Student-}t(3,\beta,\tau_\beta)\,
+    p(\beta, \tau_\beta \mid \mathcal{D})\, d\beta\, d\tau_\beta .
+$$
+This integral has no closed form, so we approximate it by simulation: for each posterior sample $t$ we draw $\xi^{(t)}\sim\text{Student-}t(3,0,1)$ and set
+$$
+\beta_\ell^{\mathrm{pred}(t)} = \beta^{(t)}_{-\ell} + \tau^{(t)}_{\beta,-\ell}\, \xi^{(t)}
+$$
+(retrospective: leaving out study $\ell$ and predicting it from $\mathcal{D}_{-\ell}$) or
+$$
+\beta_{\text{new}}^{(t)} = \beta^{(t)} + \tau_\beta^{(t)}\, \xi^{(t)}
+$$
+(prospective: using all $S$ studies to predict a future one), implemented by `predict_new_study()`).
+
+## Retrospective
+
+```{r retro-metrics}
+cat(sprintf("target study: %s;  body of evidence: %s\n",
+            res$retro_target, paste(res$retro_evidence, collapse = ", ")))
+show_tbl(res$metrics_retrospective,
+         caption = "Retrospective metrics (left-out study vs prediction)")
+```
+
+```{r retro-density, fig.width = 5.5, fig.height = 3.2}
+a_hat <- predict_new_study(res$fit_retro_evidence, nu = nu, seed = 42)  # predicted new study
+a_obs <- rstan::extract(res$fit_retro_obs)$beta[, 1]                    # observed left-out study
+dfr <- data.frame(a = c(a_obs, a_hat),
+                  type = rep(c("Observed (left-out)","Predicted (new study)"),
+                             c(length(a_obs), length(a_hat))))
+xrr <- as.numeric(quantile(dfr$a, c(.005, .995)))
+ggplot(subset(dfr, a >= xrr[1] & a <= xrr[2]), aes(a, color = type)) +
+  geom_density(alpha = .35, linewidth = .6) +
+  geom_vline(xintercept = c(-eps, eps), linetype = "dotted") +
+  scale_color_manual(values = c("Observed (left-out)" = obs_col,
+                                "Predicted (new study)" = pred_col)) +
+  scale_fill_manual(values  = c("Observed (left-out)" = obs_col,
+                                "Predicted (new study)" = pred_col)) +
+  labs(x = expression(beta), y = "density", color = NULL, fill = NULL) +
+  theme_minimal(base_size = 11) + theme(legend.position = "top")
+```
+
+## Prospective
+
+```{r prosp}
+cat(sprintf("body of evidence: %s\n", paste(res$pro_evidence, collapse = ", ")))
+show_tbl(res$metrics_prospective,
+         caption = "Prospective metrics (a new study from the full model)")
 ```
 
 # Threshold-free summaries
 
-`replication_threshold_free()` needs no threshold: it reports the range of the
-study effects and their overlap (the grey area shared by all study posteriors;
-1 = identical, 0 = disjoint).
+`replication_threshold_free()` summarises the agreement among the $S$ study-specific effects
+*without* using the threshold of practical-relevance $\varepsilon$. For each posterior draw it
+measures:
+
+- **`mean_max_divergence`** — the posterior mean of the per-draw range of the study effects,
+  i.e. the average of $\max_s \beta_s - \min_s \beta_s$ (largest minus smallest study effect)
+  over the draws. It is $0$ when the studies always coincide and grows as they disagree.
+- **`sd_max_divergence`** — the posterior standard deviation of that same per-draw range
+  $\max_s \beta_s - \min_s \beta_s$, measuring how variable the divergence is across draws.
+- **`density_overlap`** — the overlapping coefficient of the $S$ posterior densities.
+  It lies in $[0,1]$, with $1$ meaning identical distributions and $0$ meaning disjoint ones.
 
 ```{r threshold-free-num}
 beta_i_list <- lapply(seq_len(S), function(s) post_i$beta[, s])
@@ -438,53 +530,11 @@ overlap_plot(beta_i_list, "Independence limit") +
   plot_layout(guides = "collect") & theme(legend.position = "top")
 ```
 
-# Predictive replicability
-
-## Retrospective: a left-out study
-
-`fit_replicability()` already left out one study and predicted it from a body of
-evidence (the other studies). The agreement between the two effect distributions
-is what `res$metrics_retrospective` quantifies.
-
-```{r retro-metrics}
-cat(sprintf("target study: %s;  body of evidence: %s\n",
-            res$retro_target, paste(res$retro_evidence, collapse = ", ")))
-show_tbl(res$metrics_retrospective,
-         caption = "Retrospective metrics (left-out study vs prediction)")
-```
-
-```{r retro-density, fig.width = 5.5, fig.height = 3.2}
-a_hat <- predict_new_study(res$fit_retro_evidence, nu = nu, seed = 42)  # predicted new study
-a_obs <- rstan::extract(res$fit_retro_obs)$beta[, 1]                    # observed left-out study
-dfr <- data.frame(a = c(a_obs, a_hat),
-                  type = rep(c("Observed (left-out)","Predicted (new study)"),
-                             c(length(a_obs), length(a_hat))))
-xrr <- as.numeric(quantile(dfr$a, c(.005, .995)))
-ggplot(subset(dfr, a >= xrr[1] & a <= xrr[2]), aes(a, color = type, fill = type)) +
-  geom_density(alpha = .35, linewidth = .6) +
-  geom_vline(xintercept = c(-eps, eps), linetype = "dotted") +
-  scale_color_manual(values = c("Observed (left-out)" = obs_col,
-                                "Predicted (new study)" = pred_col)) +
-  scale_fill_manual(values  = c("Observed (left-out)" = obs_col,
-                                "Predicted (new study)" = pred_col)) +
-  labs(x = expression(beta), y = "density", color = NULL, fill = NULL) +
-  theme_minimal(base_size = 11) + theme(legend.position = "top")
-```
-
-## Prospective: a brand-new study
-
-```{r prosp}
-cat(sprintf("body of evidence: %s\n", paste(res$pro_evidence, collapse = ", ")))
-show_tbl(res$metrics_prospective,
-         caption = "Prospective metrics (a new study from the full model)")
-```
-
 # Prior sensitivity
 
 We refit the analysis while shifting the prior median of $\tau_\beta$ across
 percentiles of its elicited prior (0.5 reproduces the main analysis). This
-refits the model once per setting; a reduced grid and short chains are used here
-so the tutorial builds.
+refits the model once per setting.
 
 ```{r sensitivity, results = "hide"}
 sens <- sensitivity_prior(
@@ -494,16 +544,11 @@ sens <- sensitivity_prior(
 )
 ```
 
-Per-setting convergence, and the metric-by-prior-median grid:
-
 ```{r sensitivity-tables}
-show_tbl(sens$grid, caption = "Prior sensitivity: per-setting convergence diagnostics")
+show_tbl(sens$grid, caption = "Prior sensitivity")
 show_tbl(as.matrix(sens$p_grid)[metrics_k2, ],
          caption = "Point estimates by prior median of tau_beta (rows = metrics)")
 ```
-
-Flat lines mean a metric is insensitive to the prior on $\tau_\beta$; steep lines
-mean it is driven by it.
 
 ```{r sensitivity-plot, fig.width = 8, fig.height = 6}
 sm <- sens$metrics[sens$metrics$metric %in% metrics_k2, ]
@@ -517,84 +562,100 @@ ggplot(sm, aes(prior_med, estimate)) +
   theme_minimal(base_size = 10) + theme(panel.grid.minor = element_blank())
 ```
 
-# Calibration through simulation
+# Simulation
 
-This varies one generative component at a time (Scenario A: $\tau_\beta$;
-B: $\tau_\alpha$; C: $\tau_\sigma$) and refits many datasets, so it is
-**compute-heavy**; a tiny `R` and short chains are used here for illustration.
+The simulation varies one generative component at a time (Scenario A: $\tau_\beta$;
+B: $\tau_\alpha$; C: $\tau_\sigma$), refits many datasets and recomputes the replicability metrics.
 
 ```{r simulation, results = "hide"}
-sim <- list(
-  beta  = simulate_replicability(res, synthetic_data, vary = "tau_beta",  consensus_level = 2, min_corroborating = 1, R = 10, iter = 500),
-  alpha = simulate_replicability(res, synthetic_data, vary = "tau_alpha", consensus_level = 2, min_corroborating = 1, R = 10, iter = 500),
-  sigma = simulate_replicability(res, synthetic_data, vary = "tau_sig",   consensus_level = 2, min_corroborating = 1, R = 10, iter = 500)
-)
+sim_file <- "simulation_tau_beta.rds"
+if (file.exists(sim_file)) {
+  beta <- readRDS(sim_file)                     
+} else {
+  beta <- simulate_replicability(res, synthetic_data, vary = "tau_beta",
+                                 consensus_level = 2, min_corroborating = 1,
+                                 R = 5, iter = 1000)
+  saveRDS(beta, sim_file)
+}
 ```
 
 ```{r simulation-table}
-show_tbl(sim$beta, caption = "Simulation, Scenario A (effect heterogeneity): metrics with MCSE")
+show_tbl(beta, caption = "Simulation, Scenario A (effect heterogeneity): metrics with MCSE")
 ```
 
 ```{r simulation-plot, fig.width = 8, fig.height = 7}
 lvlmap <- c(low = "Low heterogeneity", medium = "Medium heterogeneity",
             high = "High heterogeneity")
-prep <- function(df, scenario) {
-  df <- df[df$metric %in% metrics_k2, c("level","metric","value","mcse")]
-  df$level <- lvlmap[as.character(df$level)]; df$scenario <- scenario; df
-}
-simdf <- rbind(prep(sim$beta,  "A: Effect heterogeneity"),
-               prep(sim$alpha, "B: Intercept heterogeneity"),
-               prep(sim$sigma, "C: Residual-scale heterogeneity"))
-simdf$level  <- factor(simdf$level,
-                       levels = c("Low heterogeneity","Medium heterogeneity","High heterogeneity"))
-simdf$metric <- factor(simdf$metric, levels = metrics_k2)
 
-ggplot(simdf, aes(metric, value, color = level, group = level)) +
-  geom_ribbon(aes(ymin = pmax(0, value - 2*mcse), ymax = pmin(1, value + 2*mcse), fill = level),
+simdf <- beta[beta$metric %in% metrics_k2, c("level", "metric", "value", "mcse")]
+simdf <- data.frame(metric = simdf$metric, value = simdf$value, mcse = simdf$mcse,
+                    series = lvlmap[as.character(simdf$level)])
+
+## Prior (prior_replicability) and Posterior (fit on the real data), overlaid
+post_vec <- stats::setNames(res$metrics_hierarchical$estimate, res$metrics_hierarchical$metric)
+refdf <- rbind(
+  data.frame(metric = metrics_k2, value = as.numeric(prior_hier[metrics_k2]),
+             mcse = NA, series = "Prior"),
+  data.frame(metric = metrics_k2, value = as.numeric(post_vec[metrics_k2]),
+             mcse = NA, series = "Posterior"))
+
+plotdf <- rbind(simdf, refdf)
+series_lev <- c("Low heterogeneity", "Medium heterogeneity", "High heterogeneity",
+                "Prior", "Posterior")
+plotdf$series <- factor(plotdf$series, levels = series_lev)
+plotdf$metric <- factor(plotdf$metric, levels = metrics_k2)
+
+sim_cols <- c("Low heterogeneity" = "#9ECAE1", "Medium heterogeneity" = "#4292C6",
+              "High heterogeneity" = "#084594", "Prior" = "grey60", "Posterior" = "black")
+
+ggplot(plotdf, aes(metric, value, color = series, group = series)) +
+  geom_ribbon(data = subset(plotdf, !is.na(mcse)),
+              aes(ymin = pmax(0, value - 2*mcse), ymax = pmin(1, value + 2*mcse), fill = series),
               alpha = .15, color = NA) +
   geom_line(linewidth = .7) + geom_point(size = 1.4) +
-  facet_wrap(~ scenario, ncol = 1) +
-  scale_color_manual(values = c("Low heterogeneity"="#9ECAE1",
-                                "Medium heterogeneity"="#4292C6",
-                                "High heterogeneity"="#084594")) +
-  scale_fill_manual(values = c("Low heterogeneity"="#9ECAE1",
-                               "Medium heterogeneity"="#4292C6",
-                               "High heterogeneity"="#084594"), guide = "none") +
+  scale_color_manual(values = sim_cols) +
+  scale_fill_manual(values = sim_cols, guide = "none") +
   scale_x_discrete(labels = function(x) parse(text = lab[x])) +
   scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, .25)) +
-  labs(x = "", y = "probability", color = NULL) +
+  labs(x = "", y = "probability", color = NULL,
+       title = expression("Effect heterogeneity (" * tau[beta] * ")")) +
   theme_bw(base_size = 11) +
   theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "top")
 ```
 
-# The framework is general
+# Metrics from any posterior draws
 
-Everything works for any number of studies `S` (pass the effects as a list),
-any consensus level(s) `k` (a value or a vector), any conditional threshold `m`,
-and any body of evidence chosen by explicit study indices. For example:
+`fit_replicability()` is built around one specific model, but
+the function `replication_ess()` only needs **posterior draws** (a list of
+study-specific effect vectors and (if the generative-metrics are of interest as well) 
+a vector of generative-effect draws) to compute the metrics. So you can compute the same metrics from 
+*any* model or software (brms, JAGS, your own sampler). 
+For example, here we simulate the draws with a conjugate normal–normal model.
 
-```{r general, eval = FALSE}
-## The metric functions take the study effects as a LIST, so any number of
-## studies works. Here: 5 studies, consensus level consensus_level = 3, min_corroborating = 2.
-b <- lapply(1:5, function(i) rnorm(4000, 1, 0.4))          # posterior draws, 5 studies
-replication_ess(b, generative_beta = rnorm(4000, 1, 0.4), eps = 0.2, consensus_level = 3, min_corroborating = 2)
+```{r byo-model}
+set.seed(42)
+ndraws <- 6000
+bhat <- c(1.5, -1.4, 0.2); se <- c(0.28, 0.28, 0.28)   # study estimates and standard errors
+eps <- 0.85
 
-## fit_replicability() takes a data frame (columns study, x, y), not a list of
-## draws, because it fits the models from the raw data.
-five_study_data <- do.call(rbind, lapply(1:5, function(s) {
-  x <- sample(0:2, 200, replace = TRUE)
-  data.frame(study = s, x = x, y = rnorm(200, 8 + 0.5 * x, 2))
-}))
-res_five_study <- fit_replicability(five_study_data, consensus_level = c(2, 3),
-                  retro_target = 5, retro_evidence = c(1, 2, 3, 4),
-                  pro_evidence = c(1, 2))
+## study-specific posterior draws: N(bhat_s, se_s^2) under a flat prior (conjugate)
+beta_draws <- Map(function(m, s) rnorm(ndraws, m, s), bhat, se)
+## generative effect
+tau2   <- 1.2^2
+w      <- 1 / (se^2 + tau2)
+mu_hat <- sum(w * bhat) / sum(w);  mu_se <- sqrt(1 / sum(w))
+gen_draws <- rnorm(ndraws, mu_hat, mu_se)
+
+## replicability metrics directly from the posterior draws with replication_ess
+show_tbl(replication_ess(beta_draws, generative_beta = gen_draws, eps = eps,
+                         consensus_level = 2, min_corroborating = 1),
+         caption = "Replication metrics")
 ```
 
-# Notes on the data
+# References
 
-The paper analyses controlled-access GTEx data, which cannot be redistributed;
-`synthetic_data` has the same structure so the pipeline runs, but its numbers are
-illustrative and will not match the paper exactly.
+Alongi, E., Altoè, G, Parmigiani, G. (2026+). *The Quantification of Replicability.*
+[arXiv:2610.14407](https://arxiv.org/abs/2610.14407)
 
 # Session information
 
